@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="theme-color" content="#102a3e">
+<title>专属试玩</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 4%,#196074,#102a3e 72%);color:#fff7de;font:16px/1.6 system-ui,sans-serif;text-align:center}
+main{padding:22px;max-width:420px}h1{font-size:22px;margin:12px 0 8px}p{margin:0;color:#bef3eb}svg{width:76px}button{margin:22px auto 0;padding:10px 24px;border:0;border-radius:14px;background:#ffd17b;color:#092337;font:inherit;font-weight:700}#buoy{animation:drift 1.6s ease-in-out infinite alternate}@keyframes drift{to{transform:translateY(4px)}}
+</style>
+</head>
+<body>
+<main aria-live="polite">
+<svg viewBox="0 0 82 74" fill="none" stroke-width="3" stroke-linecap="round" aria-hidden="true">
+<ellipse cx="41" cy="55" rx="37" ry="9" stroke="#8adbca"/>
+<g id="buoy" transform="rotate(12 41 38)"><path d="M41 9v43" stroke="#fff4ce"/><circle cx="41" cy="37" r="14" fill="#fff4ce"/><path d="M27 37a14 14 0 0 0 28 0Z" fill="#ff8159"/><path d="M41 8v8" stroke="#ff8159"/></g></svg>
+<h1 id="status">正在载入试玩版</h1>
+<p id="note">手机横屏体验更好</p>
+<button type="button" hidden id="retry">重新加载</button>
+<noscript>请允许浏览器运行 JavaScript。</noscript>
+</main>
+<script>
+(async()=>{
+  const status=document.getElementById('status'),note=document.getElementById('note')
+  const retry=document.getElementById('retry')
+  retry.onclick=()=>location.reload()
+  window.addEventListener('hashchange',()=>location.reload())
+  function message(title,detail){status.textContent=title;note.textContent=detail}
+  const fragment=location.hash.slice(1)
+  if(!/^[A-Za-z0-9_-]{43}$/.test(fragment)){
+    message('需要专属试玩链接','请扫描试玩二维码，或在浏览器里打开收到的完整链接。')
+    return
+  }
+  if(!window.crypto?.subtle){
+    message('请使用系统浏览器','请用 Safari 或 Chrome 打开完整的 HTTPS 试玩链接。')
+    return
+  }
+  try{
+    const bytes=Uint8Array.from(atob(fragment.replace(/-/g,'+').replace(/_/g,'/')+'='),c=>c.charCodeAt(0))
+    const key=await crypto.subtle.importKey('raw',bytes,'AES-GCM',false,['decrypt'])
+    const response=await fetch('./323c1ed4c332dff3.bin',{credentials:'omit',referrerPolicy:'no-referrer'})
+    if(!response.ok)throw new Error('Download failed')
+    const data=new Uint8Array(await response.arrayBuffer())
+    const clear=await crypto.subtle.decrypt({name:'AES-GCM',iv:data.subarray(0,12)},key,data.subarray(12))
+    const length=new DataView(clear).getUint32(0,true)
+    const info=JSON.parse(new TextDecoder().decode(new Uint8Array(clear,4,length)))
+    const media=Object.create(null)
+    let start=4+length
+    for(const [path,type,size] of info.files){
+      media[path]=URL.createObjectURL(new Blob([new Uint8Array(clear,start,size)],{type}))
+      start+=size
+    }
+    const page=info.html.replace('__MEDIA_URLS__',()=>JSON.stringify(media))
+    document.open()
+    document.write(page)
+    document.close()
+  }catch(error){
+    if(error.name==='OperationError')message('链接无效','请重新扫描专属二维码，或检查链接是否完整。')
+    else message('试玩包未加载完成','请检查网络连接后重试。')
+    retry.hidden=false
+  }
+})()
+</script>
+</body></html>
