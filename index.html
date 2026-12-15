@@ -10,6 +10,10 @@
 <style>
 *{box-sizing:border-box}body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 4%,#196074,#102a3e 72%);color:#fff7de;font:16px/1.6 system-ui,sans-serif;text-align:center}
 main{padding:22px;max-width:420px}h1{font-size:22px;margin:12px 0 8px}p{margin:0;color:#bef3eb}svg{width:76px}button{margin:22px auto 0;padding:10px 24px;border:0;border-radius:14px;background:#ffd17b;color:#092337;font:inherit;font-weight:700}#buoy{animation:drift 1.6s ease-in-out infinite alternate}@keyframes drift{to{transform:translateY(4px)}}
+main{width:min(100%,420px)}input{width:100%;margin-top:18px;font:16px system-ui,sans-serif;padding:12px;background:#092337;border:1px solid #8adbca;border-radius:10px;color:white}
+progress{margin:18px 0 5px;width:85%;height:9px;appearance:none;accent-color:#ffd17b;border-radius:6px;border:none;background:#24475b}
+progress::-webkit-progress-bar{background:#24475b;border-radius:6px}progress::-webkit-progress-value{background:#ffd17b;border-radius:6px;transition:width .16s}
+[hidden]{display:none!important}button{cursor:pointer}#note{font-size:15px}
 </style>
 </head>
 <body>
@@ -18,49 +22,144 @@ main{padding:22px;max-width:420px}h1{font-size:22px;margin:12px 0 8px}p{margin:0
 <ellipse cx="41" cy="55" rx="37" ry="9" stroke="#8adbca"/>
 <g id="buoy" transform="rotate(12 41 38)"><path d="M41 9v43" stroke="#fff4ce"/><circle cx="41" cy="37" r="14" fill="#fff4ce"/><path d="M27 37a14 14 0 0 0 28 0Z" fill="#ff8159"/><path d="M41 8v8" stroke="#ff8159"/></g></svg>
 <h1 id="status">正在载入试玩版</h1>
+<progress value="0" max="100" aria-label="加载进度" id="bar"></progress>
 <p id="note">手机横屏体验更好</p>
+<input hidden id="invite" type="password" autocomplete="off" placeholder="粘贴完整试玩链接" aria-label="完整试玩链接">
 <button type="button" hidden id="retry">重新加载</button>
 <noscript>请允许浏览器运行 JavaScript。</noscript>
 </main>
 <script>
 (async()=>{
   const status=document.getElementById('status'),note=document.getElementById('note')
+  const bar=document.getElementById('bar'),input=document.getElementById('invite')
   const retry=document.getElementById('retry')
   retry.onclick=()=>location.reload()
   window.addEventListener('hashchange',()=>location.reload())
-  function message(title,detail){status.textContent=title;note.textContent=detail}
-  const fragment=location.hash.slice(1)
-  if(!/^[A-Za-z0-9_-]{43}$/.test(fragment)){
-    message('需要专属试玩链接','请扫描试玩二维码，或在浏览器里打开收到的完整链接。')
-    return
+  const valid=value=>/^[A-Za-z0-9_-]{43}$/.test(value)
+  function fail(title,detail){
+    status.textContent=title;note.textContent=detail;bar.hidden=true;retry.hidden=false
   }
-  if(!window.crypto?.subtle){
-    message('请使用系统浏览器','请用 Safari 或 Chrome 打开完整的 HTTPS 试玩链接。')
-    return
+  function askLink(){
+    fail('请打开完整试玩链接','请重新扫码，或在下方粘贴包含 # 后面内容的完整链接。')
+    input.hidden=false
+    retry.textContent='进入试玩'
+    retry.onclick=()=>{
+      const part=input.value.trim().split('#').pop()
+      if(!valid(part)){note.textContent='链接不完整，请复制完整链接或重新扫码。';return}
+      input.value='';location.hash=part
+    }
+  }
+  const fragment=location.hash.slice(1)
+  if(!valid(fragment)){askLink();return}
+  if(!window.crypto||!crypto.subtle){
+    fail('请用系统浏览器打开','请将完整 HTTPS 链接复制到 Safari 或 Chrome。');return
+  }
+  const initial=[{"name":"35abcf99e8d428e1.bin","size":665433},{"name":"5f4bcf505f193025.bin","size":675127}]
+  const urls=Object.create(null),pending=Object.create(null)
+  let key
+  function image(path){
+    const img=new Image()
+    if(urls[path])img.src=urls[path]
+    else (pending[path]||(pending[path]=[])).push(img)
+    return img
+  }
+  function unpack(clear){
+    const length=new DataView(clear).getUint32(0,true)
+    const info=JSON.parse(new TextDecoder().decode(new Uint8Array(clear,4,length)))
+    let offset=4+length
+    for(const [path,type,size] of info.files){
+      const src=URL.createObjectURL(new Blob([new Uint8Array(clear,offset,size)],{type}))
+      urls[path]=src;offset+=size
+      if(pending[path]){
+        for(const img of pending[path])img.src=src
+        delete pending[path]
+      }
+    }
+    return info
+  }
+  async function download(part,onProgress){
+    const controller=typeof AbortController==='function'?new AbortController():null
+    let timer
+    function resetTimer(){
+      clearTimeout(timer)
+      if(controller)timer=setTimeout(()=>controller.abort(),22000)
+    }
+    try{
+      resetTimer()
+      const res=await fetch('./'+part.name,{credentials:'omit',referrerPolicy:'no-referrer',signal:controller?controller.signal:undefined})
+      if(!res.ok)throw Error('Download unavailable')
+      if(!res.body||!res.body.getReader)return new Uint8Array(await res.arrayBuffer())
+      const reader=res.body.getReader(),data=new Uint8Array(part.size)
+      let n=0
+      while(true){
+        const step=await reader.read()
+        if(step.done)break
+        resetTimer()
+        data.set(step.value,n);n+=step.value.length
+        if(onProgress)onProgress(n)
+      }
+      if(n!==part.size)throw Error('Incomplete download')
+      return data
+    }finally{clearTimeout(timer)}
+  }
+  async function load(part,onProgress){
+    let data
+    try{data=await download(part,onProgress)}
+    catch(_){
+      if(onProgress)note.textContent='网络较慢，正在重试…'
+      await new Promise(resolve=>setTimeout(resolve,850))
+      data=await download(part,onProgress)
+    }
+    const clear=await crypto.subtle.decrypt({name:'AES-GCM',iv:data.subarray(0,12)},key,data.subarray(12))
+    if(onProgress)onProgress(data.length)
+    return unpack(clear)
+  }
+  async function background(parts){
+    const failed=[]
+    async function worker(){
+      while(parts.length){
+        const part=parts.shift()
+        try{await load(part)}catch(_){failed.push(part)}
+      }
+    }
+    await Promise.all([worker(),worker()])
+    if(!failed.length)return
+    const button=document.createElement('button')
+    button.textContent='部分素材未加载，点此重试'
+    button.style.cssText='position:fixed;top:6px;left:50%;transform:translateX(-50%);border:0;border-radius:12px;background:#ffd17b;color:#092337;padding:12px;font-weight:bold;z-index:5;white-space:nowrap'
+    button.onclick=()=>{button.remove();background(failed)}
+    document.body.appendChild(button)
   }
   try{
     const bytes=Uint8Array.from(atob(fragment.replace(/-/g,'+').replace(/_/g,'/')+'='),c=>c.charCodeAt(0))
-    const key=await crypto.subtle.importKey('raw',bytes,'AES-GCM',false,['decrypt'])
-    const response=await fetch('./85c6976bb3b175e8.bin',{credentials:'omit',referrerPolicy:'no-referrer'})
-    if(!response.ok)throw new Error('Download failed')
-    const data=new Uint8Array(await response.arrayBuffer())
-    const clear=await crypto.subtle.decrypt({name:'AES-GCM',iv:data.subarray(0,12)},key,data.subarray(12))
-    const length=new DataView(clear).getUint32(0,true)
-    const info=JSON.parse(new TextDecoder().decode(new Uint8Array(clear,4,length)))
-    const media=Object.create(null)
-    let start=4+length
-    for(const [path,type,size] of info.files){
-      media[path]=URL.createObjectURL(new Blob([new Uint8Array(clear,start,size)],{type}))
-      start+=size
+    key=await crypto.subtle.importKey('raw',bytes,'AES-GCM',false,['decrypt'])
+    const total=initial.reduce((n,p)=>n+p.size,0),sizes=[0,0]
+    const [boot]=await Promise.all(initial.map((part,i)=>load(part,n=>{
+      sizes[i]=n
+      bar.value=Math.round((sizes[0]+sizes[1])/total*90)
+      status.textContent='正在载入试玩版  '+bar.value+'%'
+    })))
+    let save
+    try{save=JSON.parse(localStorage.getItem(boot.saveKey))}catch(_){}
+    const needed=save&&save.sea&&save.sea.trip?boot.offshore:boot.locations[save&&save.site]||[]
+    const urgent=boot.more.filter((_,i)=>needed.includes(i))
+    if(urgent.length){
+      note.textContent='正在恢复上次进度'
+      await Promise.all(urgent.map(p=>load(p)))
     }
-    const page=info.html.replace('__MEDIA_URLS__',()=>JSON.stringify(media))
+    bar.value=100
     document.open()
-    document.write(page)
+    window.phoneMedia={image,urls}
+    document.write(boot.html)
     document.close()
+    if(!window.__OHMYGAME_PLAYTEST__){
+      document.body.innerHTML='<main style="padding:25px;color:white">浏览器未能启动游戏，请把完整链接复制到系统浏览器再试。</main>'
+      return
+    }
+    background(boot.more.filter((_,i)=>!needed.includes(i)))
   }catch(error){
-    if(error.name==='OperationError')message('链接无效','请重新扫描专属二维码，或检查链接是否完整。')
-    else message('试玩包未加载完成','请检查网络连接后重试。')
-    retry.hidden=false
+    if(error.name==='OperationError')askLink()
+    else fail('试玩包未加载完成','检查网络后点重新加载，也可以换个网络再试。')
   }
 })()
 </script>
